@@ -27,8 +27,11 @@ def _check_search(saved, fresh, mathlib):
     _same(saved.get("domain"), fresh.get("domain"), "domain")
     if mathlib:
         # Graph construction/cache counters and elapsed times vary by process.
-        _same(saved["selection_cost"]["selection_trace"], fresh["selection_cost"]["selection_trace"],
-              "selection trace")
+        variable = {"obligation_build_visits", "graph_primitive_preprocess_pairs",
+                    "graph_cache_hits", "graph_cache_misses", "selection_elapsed_seconds"}
+        for key, value in fresh["selection_cost"].items():
+            if key not in variable:
+                _same(saved["selection_cost"].get(key), value, f"selection_cost.{key}")
         if "seed" in saved:
             _same(_proposal(saved["seed"]), fresh["context"]["seed"], "seed")
     else:
@@ -41,6 +44,80 @@ def _check_search(saved, fresh, mathlib):
             if field == "candidates":
                 before, after = _proposal(before), _proposal(after)
             _same(before, after, f"{field}[{index}] ({after['id']})")
+
+
+def check_witness_record(run):
+    """Reject internal contradictions before Lean, without loading a model or rerunning search."""
+    try:
+        _check_witness_record(run)
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError(f"Incomplete or invalid witness record: {exc}") from exc
+
+
+def _check_witness_record(run):
+    context, budget, metrics = run["context"], run["budget"], run["metrics"]
+    mathlib = context.get("domain") == "mathlib-set-lattice"
+    limit = budget["search_expansions" if mathlib else "search_expansions_per_goal"]
+    select = budget["selected_lemmas"]
+    workflow.validate_limits(limit, select)
+    if run["context_sha256"] != context_hash(context):
+        raise ValueError("Witness record differs from its context digest")
+    timeline = run.get("timeline", [])
+    if not isinstance(timeline, list) or any(not isinstance(row, dict) or
+            not isinstance(row.get("stage"), str) for row in timeline):
+        raise ValueError("Expected timeline rows with a stage")
+    if run.get("ranking_model") is not None and not isinstance(run["ranking_model"], dict):
+        raise ValueError("Expected ranking_model metadata or null")
+
+    goals, candidates, selected = run["goals"], run["candidates"], run["selected"]
+    if not all(isinstance(rows, list) for rows in (goals, candidates, selected)):
+        raise ValueError("Expected arrays for goals, candidates and selected IDs")
+    ids = {item["id"] for item in candidates}
+    if (len(ids) != len(candidates) or not all(isinstance(i, str) for i in ids)
+            or len(selected) != min(select, len(ids)) or len(set(selected)) != len(selected)
+            or not ids.issuperset(selected)):
+        raise ValueError("Selected IDs must be distinct available candidates within the selection budget")
+    if mathlib:
+        trace = run.get("selection_cost", {}).get("selection_trace")
+        if trace is not None and [row["chosen_id"] for row in trace] != selected:
+            raise ValueError("Selected IDs disagree with the selection trace")
+    else:
+        registry = {edge["id"] for edge in context["edges"]} | {context["seed"]["id"]}
+
+    workload = context.get("goals", [])
+    if len(workload) != len(goals):
+        raise ValueError("Goal count differs from context")
+    counts = {"goal_count": len(goals), "candidate_count": len(ids),
+              "baseline_solved": 0, "augmented_solved": 0, "newly_solved": 0, "regressed": 0}
+    for index, (goal, request) in enumerate(zip(goals, workload)):
+        if (goal["id"] != request.get("id", f"goal_{index}")
+                or any(goal[k] != request[k] for k in ("source", "target"))):
+            raise ValueError(f"Goal {index} differs from context")
+        for variant in ("baseline", "augmented"):
+            result = goal[variant]
+            solved, used = result["solved"], result["expansions"]
+            if type(solved) is not bool or type(used) is not int or not 0 <= used <= limit:
+                raise ValueError(f"Invalid {variant} result or expansion count for goal {index}")
+            if mathlib:
+                if used == 0 or solved != (result["proof"] is not None):
+                    raise ValueError(f"Invalid {variant} proof evidence for goal {index}")
+            else:
+                path = result["path"]
+                allowed = registry if variant == "baseline" else registry.union(selected)
+                trivial = goal["source"] == goal["target"]
+                if (not isinstance(path, list) or len(path) > used or not allowed.issuperset(path)
+                        or trivial != (used == 0) or solved != (trivial or bool(path))):
+                    raise ValueError(f"Invalid {variant} path or selection for goal {index}")
+            counts[variant + "_solved"] += solved
+        if not selected and goal["baseline"] != goal["augmented"]:
+            raise ValueError(f"Different searches without selected consequences for goal {index}")
+        before, after = goal["baseline"]["solved"], goal["augmented"]["solved"]
+        counts["newly_solved"] += after and not before
+        counts["regressed"] += before and not after
+    counts["marginal_solved"] = counts["augmented_solved"] - counts["baseline_solved"]
+    for key, expected in counts.items():
+        if type(metrics[key]) is not int or metrics[key] != expected:
+            raise ValueError(f"Reported {key} contradicts the witness record")
 
 
 def _summary(run):
@@ -59,7 +136,7 @@ def replay_run(run, *, at_budget=None):
     """Check deterministic search evidence. A second budget is a new, unproved exploration."""
     try:
         return _replay(copy.deepcopy(run), at_budget)
-    except (KeyError, IndexError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
+    except (KeyError, IndexError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
         raise ValueError(f"Incomplete or invalid search evidence: {exc}") from exc
 
 

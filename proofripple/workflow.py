@@ -21,18 +21,44 @@ def data_root():
     raise FileNotFoundError("Bundled LAB assets missing. Install the release wheel or run from the source checkout.")
 
 
+def _check_ensemble(ensemble, width):
+    weights = ensemble["weights"]
+    if (width <= 0 or len(ensemble["means"]) != width or len(ensemble["scales"]) != width
+            or any(scale <= 0 for scale in ensemble["scales"])
+            or not weights or any(len(row) != width + 1 for row in weights)):
+        raise ValueError("model parameters do not match the feature dimensions")
+
+
 def load_model(domain=None, *, frozen_only=False):
     folder = data_root() / "artifacts"
     if domain == "mathlib-set-lattice":
-        file = folder / "mathlib/model.json"
-        if not file.is_file():
-            raise ValueError("The frozen Mathlib usefulness model is missing; run the benchmark or choose a heuristic policy")
-        return json.loads(file.read_text())
-    file = folder / "natural" / "model.json" if domain == "list-capacity" else folder / "model.json"
+        file, kind = folder / "mathlib/model.json", "mathlib-set-lattice-ridge-v1"
+    elif domain == "list-capacity":
+        file, kind = folder / "natural/model.json", "natural-list-capacity-context-bootstrap-ridge-v1"
+    else:
+        file, kind = folder / "model.json", "context-bootstrap-ridge"
     if file.is_file():
-        return json.loads(file.read_text())
+        from .publication import _parse
+        try:
+            model = _parse(file.read_bytes())
+            if not isinstance(model, dict) or model.get("kind") != kind:
+                raise ValueError(f"expected a {kind} object")
+            dimension = len(model["feature_names"])
+            if domain == "mathlib-set-lattice":
+                for name in ("full", "singleton", "structure"):
+                    ensemble = model["ensembles"][name]
+                    if any(type(i) is not int or not 0 <= i < dimension for i in ensemble["indices"]):
+                        raise ValueError(f"invalid {name} feature index")
+                    _check_ensemble(ensemble, len(ensemble["indices"]))
+            else:
+                _check_ensemble(model, dimension)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid frozen model {file.name}: {exc}. Restore the original installation.") from exc
+        return model
+    if domain == "mathlib-set-lattice":
+        raise ValueError("The frozen Mathlib usefulness model is missing. Restore the original installation or choose a heuristic policy.")
     if frozen_only:
-        raise ValueError("Search replay requires the frozen ranking model. Restore the original installation.")
+        raise ValueError(f"Missing frozen model {kind}. Restore the original installation.")
     if domain == "list-capacity":
         from .natural_model import train_natural_model
         contexts_file = folder / "natural" / "contexts.json"
@@ -48,6 +74,13 @@ def load_model(domain=None, *, frozen_only=False):
     return None
 
 
+def validate_limits(budget, select):
+    if not isinstance(budget, int) or isinstance(budget, bool) or not 1 <= budget <= 128:
+        raise ValueError("Search expansion budget must be 1..128")
+    if not isinstance(select, int) or isinstance(select, bool) or not 0 <= select <= 16:
+        raise ValueError("Selected consequence budget must be 0..16")
+
+
 def run_context(context, budget=8, select=None, verify=True, method=None):
     return _execute(context, budget, select, verify, method, model_loader=load_model)
 
@@ -61,10 +94,7 @@ def _execute(context, budget, select, verify, method, *, model_loader):
         select = 1 if natural else 3
     if method is None:
         method = "greedy_coverage" if mathlib else "graph" if natural else "learned"
-    if not isinstance(budget, int) or isinstance(budget, bool) or not 1 <= budget <= 128:
-        raise ValueError("Search expansion budget must be 1..128")
-    if not isinstance(select, int) or isinstance(select, bool) or not 0 <= select <= 16:
-        raise ValueError("Selected consequence budget must be 0..16")
+    validate_limits(budget, select)
     if mathlib:
         from .mathlib import certify_mathlib_run, validate_context
         from .mathlib_search import discover as discover_mathlib

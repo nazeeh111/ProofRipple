@@ -56,7 +56,10 @@ class SnapshotTests(unittest.TestCase):
     def test_cli_recheck_consumes_admitted_snapshot_after_replacement(self):
         from proofripple import cli, publication
         with tempfile.TemporaryDirectory() as d:
-            out = Path(d) / 'run'; save_run({'marker': 'original'}, out)
+            context = cli.load_context(cli.data_root() / 'examples/invariants.json')
+            run = cli.run_context(context, method='graph', verify=False)
+            out = Path(d) / 'run'
+            save_run({**run, 'marker': 'original'}, out)
             real = publication._read_regular
             def swap(path, bound):
                 data = real(path, bound)

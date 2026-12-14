@@ -92,6 +92,8 @@ def main(argv=None):
                 result["search"] = replay_run(run, at_budget=args.at_budget)
                 result["search_replayed"] = True
             if args.recheck:
+                from .replay import check_witness_record
+                check_witness_record(run)
                 checked = certify_run(run)
                 report = checked["verification"]
                 result.update(

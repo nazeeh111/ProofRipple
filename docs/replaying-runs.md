@@ -43,12 +43,16 @@ Replay supports single-run generations from the ordinary implication, typed
 list and Mathlib set workflows. It checks the context digest, seed, candidate
 witnesses and scores, model metadata, selected IDs in order, declared budgets,
 all goal paths or proof trees, expansion counts, failure states and aggregate
-metrics. For Mathlib it also checks the selection trace. Cache hits, timing,
-presentation text, proof annotations and archived verification flags are outside
-this comparison.
+metrics. For Mathlib it also compares the selection trace, graph limits,
+obligation visits, feature and prediction calls and heuristic work. A warm graph
+cache can reduce construction work without changing a single choice. Replay
+therefore excludes cache hits and misses, graph construction and preprocessing
+counts, elapsed time, presentation text, proof annotations and archived
+verification flags.
 
 The same local workflow is used on both sides. A learned policy requires its
-bundled model. Replay will not train a substitute. Different software or a
+bundled model. A missing, null or incompatible model stops replay. Verification
+never fits a substitute. Different software or a
 custom Python experiment that used an external model, a different random seed
 or separate goal overrides may fail to reproduce. Restore that environment and
 the original inputs before drawing conclusions. A repeatable result establishes
@@ -62,6 +66,12 @@ held-out workloads.
 lean --version
 proofripple verify-run docs/presentation/selected --replay --recheck
 ```
+
+Even by itself, `--recheck` rejects contradictory evidence before starting
+Lean. It checks the recorded workload, the selected IDs, the expansion limits
+and the counts implied by the saved outcomes. This requires no ranking model.
+A plausible count could still be wrong. Add `--replay` to check the actual
+decisions and work against a fresh search.
 
 Use the pinned Lean 4.33.1 compiler. Set workloads additionally need the
 [pinned Mathlib cache](mathlib-setup.md). The existing checker builds terms for
