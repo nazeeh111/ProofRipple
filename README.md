@@ -14,6 +14,29 @@ ProofRipple derives consequences of supported Lean theorems, checks their proof 
 
 This core-Lean illustration uses arbitrary propositions and explicit implication hypotheses. Its 1/4 → 4/4 result is a selected case, **not a new mathematical result or general performance claim**. A longer retained case remains 0/4. Bounded failure is not a counterexample. [Exact types, raw runs and portable case](docs/presentation/README.md).
 
+## Reproduce the four searches offline
+
+Once installed, try the retained implication run from the checkout. Python
+recreates the selection and searches at the original budget before trying the
+second budget. This step requires no Lean installation.
+
+```sh
+proofripple verify-run docs/presentation/selected --at-budget 5
+```
+
+| Expansions per goal | Starting registry | With `ripple_p4_p11` | Newly solved |
+| --- | ---: | ---: | ---: |
+| 8 · original | 1/4 | 4/4 | 3 |
+| 5 · alternative | 0/4 | 4/4 | 4 |
+
+The apparent extra gain at five comes from a **weaker baseline**. The augmented
+search solves the same four goals at both budgets. Try the same command with
+`docs/presentation/negative` to see a case that still solves none at eight.
+A search that runs out of expansions leaves a question open.
+
+[Read the verification fields and reproduce the negative control](docs/replaying-runs.md) ·
+[Inspect individual goals](docs/presentation/README.md)
+
 ## Try one small, fresh proof
 
 Python 3.10+, no runtime Python packages or keys. Install this checkout with `python -m pip install .`. Recorded LAB evidence opens without Lean; fresh core checks need the pinned **Lean 4.33.1** on PATH, without Mathlib.
@@ -27,7 +50,7 @@ Choose **Implication calculus**, **Graph heuristic**, one selected consequence a
 
 ```sh
 proofripple discover examples/invariants.json --method graph --select 1 --budget 8 --out outputs/logic-fresh
-proofripple verify-run outputs/logic-fresh --recheck
+proofripple verify-run outputs/logic-fresh --replay --recheck
 ```
 
 Use a new output directory each time. [Portable example and offline reader](docs/presentation/proofripple-case.zip) · [Reopen and trust boundaries](docs/presentation/README.md#reopen-the-portable-case).
@@ -157,7 +180,7 @@ MIT licensed. Lean and optional Mathlib are separately installed Apache-2.0 depe
 
 ### Saved run generations
 
-`demo` and `discover` require a new `--out` directory. Each run writes `run.json`, an optional `ProofRipple.lean`, and `manifest.json` last. A failed or interrupted write can leave an incomplete directory; use a fresh destination to retry. Existing output is never overwritten. A run without Lean source contains no Lean file. `proofripple verify-run OUTPUT` checks the complete member set and byte hashes; these hashes are not a signature and do not prove the theorem. `proofripple verify-run OUTPUT --recheck` explicitly reconstructs the run with the existing Lean certification path; it can return unavailable or failed, and does not run the saved Lean file as a script.
+`demo` and `discover` require a new `--out` directory. Each run writes `run.json`, an optional `ProofRipple.lean`, and `manifest.json` last. A failed or interrupted write can leave an incomplete directory; use a fresh destination to retry. Existing output is never overwritten. A run without Lean source contains no Lean file. `proofripple verify-run OUTPUT` checks the complete member set and byte hashes; these hashes are not a signature and do not prove the theorem. Add [`--replay`](docs/replaying-runs.md) to check the selection and search claims. `proofripple verify-run OUTPUT --recheck` explicitly reconstructs the run with the existing Lean certification path; it can return unavailable or failed, and does not run the saved Lean file as a script.
 
 Implication batch certification writes its report, audits, captured inputs and Lean sources as a separate fresh `certification/` generation under the benchmark directory. The original benchmark inputs remain unchanged. The manifest marks a complete generation, not power-loss durability.
 

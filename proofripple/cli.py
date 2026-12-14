@@ -44,7 +44,10 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     verify = commands.add_parser("verify-run", help="Check a completed run generation (digests are not authentication)")
     verify.add_argument("directory")
-    verify.add_argument("--recheck", action="store_true", help="Rebuild and rerun the existing Lean certification")
+    verify.add_argument("--replay", action="store_true", help="Reproduce the recorded selection, searches and counts without Lean")
+    verify.add_argument("--at-budget", type=int, metavar="N",
+                        help="Replay first, then explore 1..128 expansions per goal. The alternative stays unverified.")
+    verify.add_argument("--recheck", action="store_true", help="Lean-check reconstructed witnesses for the original run")
     commands.add_parser("doctor", help="Inspect free local runtime requirements")
     demo = commands.add_parser("demo", help="Discover and Lean-check the bundled example")
     demo.add_argument("--domain", choices=("mathlib", "lists", "implications"), default="lists")
@@ -79,12 +82,32 @@ def main(argv=None):
             manifest, run = admit(args.directory)
             if manifest["kind"] != "run":
                 raise ValueError("Not a run generation")
-            result = {"integrity": "verified", "authentication": "not provided", "lean_rechecked": False}
+            result = {
+                "integrity": "verified", "authentication": "not provided",
+                "run_sha256": manifest["files"]["run.json"]["sha256"],
+                "search_replayed": False, "lean_rechecked": False,
+            }
+            if args.replay or args.at_budget is not None:
+                from .replay import replay_run
+                result["search"] = replay_run(run, at_budget=args.at_budget)
+                result["search_replayed"] = True
             if args.recheck:
                 checked = certify_run(run)
-                result.update(lean_rechecked=True, verification=checked["verification"]["status"])
+                report = checked["verification"]
+                result.update(
+                    lean_rechecked=report["status"] != "unavailable", verification=report["status"],
+                    verification_target="reconstructed original witnesses",
+                    source_sha256=report.get("source_sha256"),
+                    saved_source_matches=(checked["lean_source"] == run["lean_source"]
+                                          if "lean_source" in run else None),
+                    declaration_audits=len(report.get("audits", [])),
+                )
+                if report["status"] != "kernel_verified":
+                    result["diagnostic"] = report.get("log", "")[-2048:]
+                elif result["saved_source_matches"] is False:
+                    result["diagnostic"] = "Reconstructed Lean source differs from the saved file. Check the original software version."
             print(json.dumps(result, indent=2))
-            if args.recheck and result["verification"] != "kernel_verified":
+            if args.recheck and (result["verification"] != "kernel_verified" or result["saved_source_matches"] is False):
                 return 2
         elif args.command == "doctor":
             from .mathlib_runtime import runtime_info
@@ -139,7 +162,7 @@ def main(argv=None):
         elif args.command == "lab":
             from .server import serve
             serve(data_root(), args.port)
-    except (ValueError, KeyError, OSError, TypeError) as exc:
+    except (ValueError, KeyError, OSError, TypeError, RecursionError) as exc:
         print(f"proofripple: {exc}", file=sys.stderr)
         return 2
     return 0

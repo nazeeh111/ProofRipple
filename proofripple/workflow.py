@@ -21,7 +21,7 @@ def data_root():
     raise FileNotFoundError("Bundled LAB assets missing. Install the release wheel or run from the source checkout.")
 
 
-def load_model(domain=None):
+def load_model(domain=None, *, frozen_only=False):
     folder = data_root() / "artifacts"
     if domain == "mathlib-set-lattice":
         file = folder / "mathlib/model.json"
@@ -31,6 +31,8 @@ def load_model(domain=None):
     file = folder / "natural" / "model.json" if domain == "list-capacity" else folder / "model.json"
     if file.is_file():
         return json.loads(file.read_text())
+    if frozen_only:
+        raise ValueError("Search replay requires the frozen ranking model. Restore the original installation.")
     if domain == "list-capacity":
         from .natural_model import train_natural_model
         contexts_file = folder / "natural" / "contexts.json"
@@ -47,6 +49,10 @@ def load_model(domain=None):
 
 
 def run_context(context, budget=8, select=None, verify=True, method=None):
+    return _execute(context, budget, select, verify, method, model_loader=load_model)
+
+
+def _execute(context, budget, select, verify, method, *, model_loader):
     if not isinstance(context, dict):
         raise ValueError("Context must be a JSON object")
     natural = context.get("domain") == "list-capacity"
@@ -63,12 +69,12 @@ def run_context(context, budget=8, select=None, verify=True, method=None):
         from .mathlib import certify_mathlib_run, validate_context
         from .mathlib_search import discover as discover_mathlib
         validate_context(context)
-        model = load_model(context["domain"]) if method in {"learned", "learned_no_bonus", "learned_singleton", "structure_only"} else None
+        model = model_loader(context["domain"]) if method in {"learned", "learned_no_bonus", "learned_singleton", "structure_only"} else None
         run = discover_mathlib(context, model=model, k=select, search_budget=budget, method=method)
         return certify_mathlib_run(run) if verify else run
     if context.get("domain") == "list-capacity":
         from .natural import validate_natural_context
         validate_natural_context(context)
-    model = load_model(context.get("domain")) if method == "learned" else None
+    model = model_loader(context.get("domain")) if method == "learned" else None
     run = discover(context, model=model, k=select, search_budget=budget, method=method)
     return certify_run(run) if verify else run
