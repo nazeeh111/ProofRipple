@@ -1,13 +1,32 @@
 """Fresh, manifest-last output generations. Digests establish integrity, not authorship."""
 import hashlib
 import json
+import math
 import os
 import stat
 from pathlib import Path
 
 
 def _json(value):
-    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _parse(data):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON field: {key}")
+            result[key] = value
+        return result
+
+    def finite(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("Expected a finite JSON number")
+        return value
+
+    return json.loads(data, object_pairs_hook=unique, parse_constant=finite, parse_float=finite)
 
 
 def publish(directory, files, kind):
@@ -66,7 +85,7 @@ def _read_regular(path, limit):
 def admit(directory):
     out = Path(directory)
     try:
-        manifest = json.loads(_read_regular(out / "manifest.json", 100_000))
+        manifest = _parse(_read_regular(out / "manifest.json", 100_000))
     except OSError as exc:
         raise ValueError("Missing or invalid generation manifest") from exc
     if not isinstance(manifest, dict) or set(manifest) != {"schema", "kind", "files"} or manifest["schema"] != "proofripple-generation-v1" or manifest["kind"] not in {"run", "benchmark-certification"}:
@@ -99,7 +118,7 @@ def admit(directory):
     if manifest['kind'] == 'run':
         if set(files) not in ({'run.json'}, {'run.json', 'ProofRipple.lean'}):
             raise ValueError("Invalid run member set")
-        run = json.loads(captured['run.json'])
+        run = _parse(captured['run.json'])
         if not isinstance(run, dict) or ('lean_source' in run) != ('ProofRipple.lean' in files):
             raise ValueError("Run and Lean source membership differ")
         if 'lean_source' in run and (not isinstance(run['lean_source'], str) or run['lean_source'].encode('utf-8') != captured['ProofRipple.lean']):
