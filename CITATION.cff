@@ -6,5 +6,7 @@ version: 0.3.1
 date-released: 2026-10-29
 license: MIT
 authors:
-  - name: "Nazeeh"
+  - family-names: "Abdul-Hadi"
+    given-names: "Nazeeh"
+    orcid: "https://orcid.org/0009-0002-8713-2577"
 repository-code: "https://github.com/nazeeh111/ProofRipple"
